@@ -411,6 +411,11 @@
   color: var(--ham);
   border-color: transparent;
 }
+.history-badge.is-unknown {
+  background: var(--fill);
+  color: var(--ink-2);
+  border-color: var(--line);
+}
 /* The Model column is always neutral and visibly quieter than the coloured
    verdict chips: same pill, but it just sits on the grouped fill. */
 .history-badge.is-model {

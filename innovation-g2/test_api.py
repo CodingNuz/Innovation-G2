@@ -387,6 +387,106 @@ def test_chat_with_a_pdf_runs_the_file_tools(monkeypatch):
     assert reply["reply"] == "SPAM, 0.95"
 
 
+def _system_prompt_sent_for(attachment):
+    sent = []
+
+    def handler(request):
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json=text_reply("ok"))
+
+    agent.chat("check this", client=fake_client(handler), attachment=attachment)
+    return sent[-1]["messages"][0]["content"]
+
+
+def test_the_pdf_rules_are_sent_only_when_the_attachment_is_a_pdf():
+    marker = "The attached file is a PDF"
+    assert marker in _system_prompt_sent_for(attachments.inspect(pdf_with_text(), "mail.pdf"))
+    assert marker not in _system_prompt_sent_for(attachments.inspect(b"hello there", "a.txt"))
+    assert marker not in _system_prompt_sent_for(attachments.inspect(make_png(), "shot.png"))
+    assert marker not in _system_prompt_sent_for(None)
+
+
+def test_a_pdf_keeps_the_general_file_rules_and_does_not_get_the_picture_rules():
+    prompt = _system_prompt_sent_for(attachments.inspect(pdf_with_text(), "mail.pdf"))
+    assert "A file is attached" in prompt                    # the general file rules still apply
+    assert "you can see it directly" not in prompt           # picture rules are for pictures only
+
+
+def test_a_picture_does_not_get_the_pdf_rules_even_though_it_is_also_a_file():
+    prompt = _system_prompt_sent_for(attachments.inspect(make_png(), "shot.png"))
+    assert "you can see it directly" in prompt and "The attached file is a PDF" not in prompt
+
+
+def test_the_pdf_rules_cover_each_way_a_spam_pdf_goes_wrong():
+    rules = agent.PDF_PROMPT
+    # Whole-document dilution: a spam passage buried in a long PDF can score HAM.
+    assert "diluted" in rules and "check_spam" in rules and "next_offset" in rules
+    # A PDF with no text layer must not be given invented text to score.
+    assert "no text" in rules and "made up" in rules
+    # Links are invisible to the spam model, so the assistant must report them.
+    assert "get_attachment" in rules and "links" in rules
+    # The spam answer and the file answer are separate; HAM does not mean safe.
+    assert "scan_uploaded_file" in rules and "does not make the PDF safe" in rules
+
+
+def test_the_pdf_rules_describe_what_the_tools_really_do():
+    """Each claim the rules make about the tools is checked against the real tools."""
+    spam = "WIN a FREE prize now! Click the link to claim your reward before midnight."
+    ordinary = "Quarterly report: revenue grew four percent and the team met all milestones. " * 8
+
+    def pdf_of(*pages, link=None):
+        doc = pymupdf.open()
+        for text in pages:
+            page = doc.new_page()
+            if text:
+                page.insert_text((40, 80), text, fontsize=10)
+        if link:
+            doc[0].insert_link({"kind": pymupdf.LINK_URI, "from": pymupdf.Rect(40, 60, 300, 100),
+                                "uri": link})
+        return doc.tobytes()
+
+    # "For a PDF that has text, a `text` argument is ignored."
+    legit = attachments.inspect(pdf_of(ordinary), "legit.pdf")
+    plain = agent.run_tool("scan_attachment", {}, legit)
+    forced = agent.run_tool("scan_attachment", {"text": spam}, legit)
+    assert plain["probability"] == forced["probability"]
+
+    # "A short spam message inside a long ordinary PDF is diluted."
+    buried = attachments.inspect(pdf_of(*([ordinary] * 30 + [spam] + [ordinary] * 30)), "long.pdf")
+    assert predict.predict_spam(spam)["verdict"] == "SPAM"
+    assert agent.run_tool("scan_attachment", {}, buried)["verdict"] == "HAM"
+
+    # "If read_attachment_text says the PDF has no text ... suggest a picture."
+    blank = attachments.inspect(pdf_of("", ""), "scan.pdf")
+    assert "no text" in agent.run_tool("read_attachment_text", {"offset": 0, "limit": 100}, blank)["error"]
+    assert "no text" in agent.run_tool("scan_attachment", {}, blank)["error"]
+
+    # "The spam model sees only the visible words, never where a link goes."
+    linked = attachments.inspect(pdf_of("Please review the attached invoice.",
+                                        link="http://pay-secure.example.net/login"), "invoice.pdf")
+    assert agent.run_tool("get_attachment", {}, linked)["links"] == ["http://pay-secure.example.net/login"]
+    assert "pay-secure" not in linked.text
+
+    # "The file answer is separate": a clean-looking PDF still gets a file-level result.
+    file_level = agent.run_tool("scan_uploaded_file", {}, legit)
+    assert file_level["format"] == "pdf" and file_level["verdict"] in (
+        "MALWARE", "SUSPICIOUS", "BENIGN", "CANNOT_ASSESS")
+
+
+def test_the_instruction_loader_requires_the_pdf_section(tmp_path):
+    text = agent.INSTRUCTIONS_FILE.read_text(encoding="utf-8")
+    broken = tmp_path / "AGENT_INSTRUCTIONS.md"
+    broken.write_text(text.replace("<!-- key: pdf -->", "<!-- key: other -->"), encoding="utf-8")
+    with pytest.raises(RuntimeError, match="pdf"):
+        agent._load_instructions(broken)
+
+
+def test_the_four_prompt_sections_are_loaded_without_their_headings():
+    for prompt in (agent.SYSTEM_PROMPT, agent.ATTACHMENT_PROMPT, agent.IMAGE_PROMPT, agent.PDF_PROMPT):
+        assert prompt.strip() and not prompt.lstrip().startswith("#")
+    assert agent.PDF_PROMPT.lstrip().startswith("The attached file is a PDF")
+
+
 def test_chat_route_rejects_a_bad_attachment():
     body = {"prompt": "check", "attachment": {"filename": "a.pdf",
                                               "content_b64": "not base64!!"}}

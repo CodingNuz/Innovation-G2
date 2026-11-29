@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 import uvicorn
-from fastapi import FastAPI, HTTPException, UploadFile, File, Form
+from fastapi import FastAPI, HTTPException, UploadFile, File
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -236,8 +236,7 @@ MAX_FILES_PER_UPLOAD = 20
 
 
 @app.post("/api/scan/upload")
-def scan_upload(files: List[UploadFile] = File(...),
-                platform: Optional[str] = Form(None)):
+def scan_upload(files: List[UploadFile] = File(...)):
     """Score one or more files; the bytes decide which model runs.
 
     A bad file comes back with an `error` and the rest are still scored.

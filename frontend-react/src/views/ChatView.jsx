@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from 'react'
 import Alert from '../components/Alert'
 import { api } from '../api/client'
 import AssistantGreeting from '../components/AssistantGreeting'
+import { parseReport } from '../chatReport.js'
 import { useRevealOnMount } from '../motion.jsx'
 
 // Tool names are function identifiers; people read "Spam check".
@@ -18,6 +19,7 @@ const TOOL_LABELS = {
   get_attachment: 'Read file details',
   read_attachment_text: 'Read file text',
   scan_attachment: 'Scan attached file',
+  scan_uploaded_file: 'Scan uploaded file',
 }
 
 // What the chat box accepts. The backend decides the real type from the
@@ -190,6 +192,15 @@ export default function ChatView({ onPrediction }) {
   const [dragging, setDragging] = useState(false)
   const listRef = useRef(null)
   const fileInputRef = useRef(null)
+  const previewsRef = useRef(new Set())
+
+  useEffect(() => {
+    const previews = previewsRef.current
+    return () => {
+      previews.forEach((url) => URL.revokeObjectURL(url))
+      previews.clear()
+    }
+  }, [])
 
   // Which model answers, so the box can show it's connected before the first
   // question. A dead server shows up here, before the first send.
@@ -255,6 +266,8 @@ export default function ChatView({ onPrediction }) {
       .filter((m) => m.role === 'user' || (m.role === 'assistant' && m.text))
       .map((m) => ({ role: m.role, content: m.text }))
 
+    const preview = file && IMAGE_EXT.test(file.name) ? URL.createObjectURL(file) : null
+    if (preview) previewsRef.current.add(preview)
     const question = {
       id: newId(),
       role: 'user',
@@ -265,7 +278,7 @@ export default function ChatView({ onPrediction }) {
             size: file.size,
             // Object URLs let the bubble show the picture without a second copy
             // of its bytes in state.
-            preview: IMAGE_EXT.test(file.name) ? URL.createObjectURL(file) : null,
+            preview,
           }
         : null,
     }
@@ -330,9 +343,15 @@ export default function ChatView({ onPrediction }) {
   }
 
   function reset() {
+    previewsRef.current.forEach((url) => URL.revokeObjectURL(url))
+    previewsRef.current.clear()
     setMessages([])
+    setDraft('')
     setError(null)
     setStatus(null)
+    setPendingFile(null)
+    setDragging(false)
+    if (fileInputRef.current) fileInputRef.current.value = ''
   }
 
   return (
@@ -600,66 +619,10 @@ function AssistantMessage({ message }) {
  *  The file scanner also answers SUSPICIOUS and CANNOT_ASSESS. Those used to
  *  fall through and leave the malware answer as plain prose, so a PDF scan
  *  looked far plainer than a spam check. */
-const VERDICT_WORDS = [
-  'SPAM', 'HAM', 'MALWARE', 'BENIGN', 'SUSPICIOUS', 'CANNOT_ASSESS',
-]
 const THREAT_VERDICTS = new Set(['SPAM', 'MALWARE', 'SUSPICIOUS'])
 const UNKNOWN_VERDICTS = new Set(['CANNOT_ASSESS'])
 
 /** Drop the leading sentence that repeats the verdict stamp, if it adds no other claim. */
-
-function parseReport(text, tools) {
-  // The tool output is the source of truth; the prose is the model's reading of
-  // it. A number taken from the result can't drift from what the model said.
-  const scored = (tools || [])
-    .map((call) => call.result)
-    .filter((result) => result && typeof result.probability === 'number')
-  const fromTool = scored.length > 0 ? scored[scored.length - 1] : null
-
-  const match = text.match(
-    /\b(SPAM|HAM|MALWARE|BENIGN|SUSPICIOUS|CANNOT_ASSESS)\b/,
-  )
-  const verdict = fromTool?.verdict ?? (match ? match[1] : null)
-  const probability = fromTool?.probability ?? null
-
-  // The words behind a spam score, when the spam model ran.
-  const spam = (tools || [])
-    .map((call) => call.result)
-    .filter((result) => result && Array.isArray(result.suspicious_words))
-    .pop()
-  const words = spam
-    ? [
-        ...spam.suspicious_words.slice(0, 6).map((w) => ({ ...w, toward: 'spam' })),
-        ...spam.safe_words.slice(0, 4).map((w) => ({ ...w, toward: 'ham' })),
-      ]
-    : []
-
-  // A file scan carries richer metadata than a text prediction: format, the
-  // layer that decided it, its coverage tier and the evidence strings behind
-  // the warning. Show those as a chip strip, the way spam shows its words.
-  const scanResult = (tools || [])
-    .map((call) => call.result)
-    .filter((result) => result && Array.isArray(result.evidence))
-    .pop()
-  const scan = scanResult
-    ? {
-        format: scanResult.format,
-        decidingLayer: scanResult.deciding_layer,
-        coverageTier: scanResult.coverage_tier,
-        evidence: (scanResult.evidence || []).slice(0, 4),
-        details: (scanResult.details || []).slice(0, 3),
-        filename: scanResult.filename,
-      }
-    : null
-
-  const upper = String(verdict ?? '').toUpperCase()
-  return {
-    verdict: VERDICT_WORDS.includes(upper) ? upper : null,
-    probability,
-    words,
-    scan,
-  }
-}
 
 /** Headline of the answer: the word, the number and a meter. */
 function VerdictStamp({ verdict, probability }) {

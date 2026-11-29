@@ -8,6 +8,13 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { Bar, Doughnut, Line } from 'react-chartjs-2'
 import { axisOptions, baseOptions, palette } from '../charts/setup'
+import {
+  THREAT_VERDICTS,
+  VERDICT_ORDER,
+  normaliseVerdict as canonicalVerdict,
+  verdictLabel as labelForVerdict,
+  verdictTone,
+} from '../historyVerdicts.js'
 import { useCountUp } from '../motion.jsx'
 import { useWidgetGrid } from '../useWidgetGrid'
 import '../WidgetGrid.css'
@@ -24,19 +31,21 @@ const MODELS = {
 }
 const MODEL_KEYS = Object.keys(MODELS)
 
-// Verdicts that count as "something was detected".
-const THREAT_VERDICTS = new Set(['spam', 'malware'])
-const CLEAR_VERDICTS = new Set(['ham', 'benign'])
-const VERDICT_ORDER = ['spam', 'ham', 'malware', 'benign']
-const VERDICT_LABELS = { spam: 'Spam', ham: 'Ham', malware: 'Malware', benign: 'Benign' }
+// Shared with the assistant and the CSV export. File scans add two verdicts
+// that the original four-item list did not cover.
 
 // Doughnut segments: one per model and verdict, in a fixed order.
-const SEGMENT_ORDER = ['spam:spam', 'spam:ham', 'malware:malware', 'malware:benign']
+const SEGMENT_ORDER = [
+  'spam:spam', 'spam:ham', 'malware:malware', 'malware:benign',
+  'malware:suspicious', 'malware:cannot_assess',
+]
 const SEGMENT_COLORS = {
   'spam:spam': palette.spam,
   'spam:ham': palette.ham,
   'malware:malware': palette.dark,
   'malware:benign': palette.yellow,
+  'malware:suspicious': palette.warn,
+  'malware:cannot_assess': palette.muted,
 }
 
 const PAGE_SIZE = 20
@@ -124,22 +133,9 @@ function formatValue(value) {
   return String(value).trim()
 }
 
-function normaliseVerdict(value) {
-  if (typeof value !== 'string') return 'unknown'
-  const key = value.trim().toLowerCase()
-  return key || 'unknown'
-}
-
-function verdictLabel(key) {
-  if (VERDICT_LABELS[key]) return VERDICT_LABELS[key]
-  return key.charAt(0).toUpperCase() + key.slice(1)
-}
-
-function verdictTone(key) {
-  if (THREAT_VERDICTS.has(key)) return 'bad'
-  if (CLEAR_VERDICTS.has(key)) return 'good'
-  return 'neutral'
-}
+/** Canonical verdict key used by filters, charts and the table. */
+const normaliseVerdict = canonicalVerdict
+const verdictLabel = labelForVerdict
 
 function plural(count, word) {
   return `${count} ${word}${count === 1 ? '' : 's'}`
@@ -496,7 +492,7 @@ function ModelBadge({ model }) {
 function ResultCell({ row }) {
   if (row.isClassification) {
     // The verdict chip carries the colour; the model column stays neutral.
-    const tone = verdictTone(row.verdict) === 'bad' ? 'spam' : 'ham'
+    const tone = verdictTone(row.verdict)
     return (
       <>
         <span className={`history-badge is-${tone}`}>

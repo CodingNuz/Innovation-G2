@@ -8,6 +8,7 @@ import MalwareView from './views/MalwareView'
 import ProcessView from './views/ProcessView'
 import SpamView from './views/SpamView'
 import { api } from './api/client'
+import { healthLabel } from './healthStatus'
 import HistoryView from './views/HistoryView'
 import backgroundGif from './views/assets/background.gif'
 import { useMotionRoot } from './motion.jsx'
@@ -74,9 +75,10 @@ export default function App() {
   }, [])
 
   // Keyboard shortcuts: "1".."5" jump to the matching tab. Ignored while the
-  // user is typing in a form control or holding a modifier key.
+  // user is typing, holding a modifier, repeating a key, or a dialog is open.
   useEffect(() => {
     const onKeyDown = (event) => {
+      if (aboutOpen || event.repeat) return
       if (event.metaKey || event.ctrlKey || event.altKey) return
       const target = event.target
       if (
@@ -95,7 +97,44 @@ export default function App() {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [setTab])
+  }, [aboutOpen])
+
+  // The About dialog owns focus while it is open. Escape closes it and focus
+  // returns to the button that opened it.
+  useEffect(() => {
+    if (!aboutOpen) return undefined
+    const previous = document.activeElement
+    const dialog = document.querySelector('[data-about-dialog="true"][data-ready="true"]')
+    const focusable = () => Array.from(
+      dialog?.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])') ?? [],
+    ).filter((element) => !element.hasAttribute('disabled'))
+    focusable()[0]?.focus()
+
+    const onKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        setAboutOpen(false)
+        return
+      }
+      if (event.key !== 'Tab') return
+      const items = focusable()
+      if (items.length === 0) return
+      const first = items[0]
+      const last = items[items.length - 1]
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault()
+        last.focus()
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault()
+        first.focus()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      if (previous instanceof HTMLElement) previous.focus()
+    }
+  }, [aboutOpen])
 
   const Active = TABS.find((entry) => entry.id === tab)?.component
 
@@ -123,20 +162,18 @@ export default function App() {
             <div className="headright">
               {health ? (
                 <span
-                  className={`health ${health.status === 'ok' && health.models_loaded ? 'ok' : 'bad'}`}
+                  className={`health ${healthLabel(health) === 'model ready' ? 'ok' : 'bad'}`}
                   title="Backend status"
                 >
                   <i
                     className={
-                      health.status === 'ok' && health.models_loaded
+                      healthLabel(health) === 'model ready'
                         ? 'fa-solid fa-circle-check'
                         : 'fa-solid fa-triangle-exclamation'
                     }
                     aria-hidden="true"
                   />
-                  {health.status === 'ok' && health.models_loaded
-                    ? 'model ready'
-                    : 'backend offline'}
+                  {healthLabel(health)}
                 </span>
               ) : null}
 
@@ -200,6 +237,11 @@ export default function App() {
         <div
           className="AUbox"
           role="dialog"
+          ref={(node) => {
+            if (!node) return
+            node.dataset.aboutDialog = 'true'
+            node.dataset.ready = 'true'
+          }}
           aria-modal="true"
           aria-labelledby="AUtitle"
           onClick={(event) => {

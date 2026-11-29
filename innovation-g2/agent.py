@@ -44,7 +44,7 @@ INSTRUCTIONS_FILE = Path(__file__).with_name("AGENT_INSTRUCTIONS.md")
 
 
 def _load_instructions(path=INSTRUCTIONS_FILE):
-    """Read the three prompt sections from the markdown file.
+    """Read the four prompt sections from the markdown file.
 
     A missing file or marker is a deployment error: fail loudly at import time
     rather than silently sending an empty system prompt to the LLM.
@@ -58,7 +58,7 @@ def _load_instructions(path=INSTRUCTIONS_FILE):
         lines = [line for line in body.strip().splitlines()
                  if line.strip() and not line.lstrip().startswith("#")]
         sections[key] = "\n".join(line.strip() for line in lines)
-    missing = {"system", "attachment", "image"} - set(sections)
+    missing = {"system", "attachment", "image", "pdf"} - set(sections)
     if missing:
         raise RuntimeError("AGENT_INSTRUCTIONS.md is missing sections: %s"
                            % ", ".join(sorted(missing)))
@@ -69,6 +69,7 @@ _INSTRUCTIONS = _load_instructions()
 SYSTEM_PROMPT = _INSTRUCTIONS["system"]
 ATTACHMENT_PROMPT = "\n" + _INSTRUCTIONS["attachment"]
 IMAGE_PROMPT = "\n" + _INSTRUCTIONS["image"]
+PDF_PROMPT = "\n" + _INSTRUCTIONS["pdf"]
 
 
 def _tool(name: str, description: str, properties: Dict[str, Any],
@@ -510,6 +511,8 @@ def chat(prompt: str,
         system = SYSTEM_PROMPT + ATTACHMENT_PROMPT
         if getattr(attachment, "image", None):
             system = system + IMAGE_PROMPT
+        if getattr(attachment, "kind", None) == "pdf":
+            system = system + PDF_PROMPT
 
     messages: List[Dict[str, Any]] = [{"role": "system", "content": system}]
     for turn in (history or [])[-MAX_HISTORY_MESSAGES:]:

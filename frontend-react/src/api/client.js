@@ -159,8 +159,7 @@ function parseEvent(block) {
 export const api = {
   health: () => apiGet('/api/health'),
   spam: (text) => apiPost('/api/spam', { text }),
-  scanUpload: (files, platform) =>
-    apiUpload('/api/scan/upload' + (platform ? `?platform=${platform}` : ''), files),
+  scanUpload: (files) => apiUpload('/api/scan/upload', files),
   malwarePlatforms: () => apiGet('/api/malware/platforms'),
   malwareSchema: (platform) =>
     apiGet(`/api/malware/schema?platform=${encodeURIComponent(platform)}`),
