@@ -11,7 +11,7 @@ import queue as queue_module
 import sys
 import threading
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Union
 
 import uvicorn
 from fastapi import FastAPI, HTTPException, UploadFile, File
@@ -65,9 +65,11 @@ class SpamRequest(BaseModel):
 
 class MalwareRequest(BaseModel):
     platform: str = Field(..., description="One of GET /api/malware/platforms")
-    features: Dict[str, float] = Field(
+    features: Dict[str, Union[float, str]] = Field(
         default_factory=dict,
-        description="Column name -> value. Missing columns use the training median.")
+        description="Column name -> number. Missing columns use the training median. "
+                    "The text platforms (url_text, script_javascript, script_shellcode) "
+                    "take one string instead: {\"text\": \"...\"}.")
 
 
 class ProcessRequest(BaseModel):
@@ -278,6 +280,8 @@ def spam_upload(files: List[UploadFile] = File(...)):
     """
     if not files:
         raise HTTPException(400, "no files were uploaded")
+    if len(files) > MAX_FILES_PER_UPLOAD:
+        raise HTTPException(413, "at most %d files per upload" % MAX_FILES_PER_UPLOAD)
     reply = []
     for file in files:
         data = file.file.read(MAX_UPLOAD_BYTES + 1)
@@ -318,7 +322,22 @@ def malware_schema(platform: Optional[str] = None):
 def check_malware(request: MalwareRequest):
     """Classify one file as MALWARE or BENIGN for a named platform."""
     try:
-        return predict.predict_malware(request.platform, request.features)
+        schema = predict.malware_feature_schema(request.platform)
+        if any(info["kind"] == "text" for info in schema["features"].values()):
+            text = request.features.get("text", "")
+            if not isinstance(text, str):
+                raise HTTPException(422, "the %s platform takes text: "
+                                    "{\"text\": \"...\"}" % request.platform)
+            features = {"text": text}
+        else:
+            features = {}
+            for name, value in request.features.items():
+                try:
+                    features[name] = float(value)
+                except ValueError:
+                    raise HTTPException(422, "feature %s must be a number, got %r"
+                                        % (name, value))
+        return predict.predict_malware(request.platform, features)
     except ValueError as error:
         raise HTTPException(400, str(error))
 

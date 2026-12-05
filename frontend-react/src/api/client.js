@@ -160,6 +160,7 @@ export const api = {
   health: () => apiGet('/api/health'),
   spam: (text) => apiPost('/api/spam', { text }),
   scanUpload: (files) => apiUpload('/api/scan/upload', files),
+  spamUpload: (file) => apiUpload('/api/spam/upload', [file]).then((r) => r.files[0]),
   malwarePlatforms: () => apiGet('/api/malware/platforms'),
   malwareSchema: (platform) =>
     apiGet(`/api/malware/schema?platform=${encodeURIComponent(platform)}`),

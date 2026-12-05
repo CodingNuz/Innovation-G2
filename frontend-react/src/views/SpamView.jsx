@@ -5,6 +5,7 @@ import { Bar, Doughnut } from 'react-chartjs-2'
 import Alert from '../components/Alert'
 import GaugeChart from '../components/GaugeChart'
 import { api } from '../api/client'
+import { spamFileResult } from '../spamFile'
 import { axisOptions, baseOptions, palette } from '../charts/setup'
 
 const EXAMPLES = {
@@ -33,13 +34,7 @@ export default function SpamView({onPrediction}) {
       if (!file) {
         reply = await api.spam(trimmed)
       } else {
-        reply = (await api.scanUpload([file])).files[0]
-        if (reply.error) throw new Error(reply.error)
-        if (reply.kind !== 'spam') {
-          throw new Error(
-            `${file.name} is a ${reply.file_type === 'pe' ? 'Windows PE' : 'Android APK'} file; check it in the Malware tab.`,
-          )
-        }
+        reply = spamFileResult(await api.spamUpload(file), file.name)
       }
       setResult(reply)
       // Record the successful prediction in the shared history.

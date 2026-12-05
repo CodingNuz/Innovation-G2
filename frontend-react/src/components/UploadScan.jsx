@@ -4,6 +4,7 @@
 import { useRef, useState } from 'react'
 import Alert from './Alert'
 import { api } from '../api/client'
+import { formatLabel, percentLabel, platformLabel } from '../fileFormat'
 
 const MODEL_LABELS = {
   pe_windows: 'Windows PE',
@@ -44,9 +45,9 @@ export default function UploadScan({ onPrediction }) {
         model: 'malware',
         verdict: reply.verdict,
         probability: reply.probability,
-        platform: reply.file_type === 'pe' ? 'Windows' : 'Android', 
+        platform: platformLabel(reply.format),
         inputType: 'File upload',
-        inputSummary: `${reply.filename} (${reply.file_type === 'pe' ? 'Windows PE' : 'Android APK'}, ${formatSize(reply.size)})`,
+        inputSummary: `${reply.filename} (${formatLabel(reply.format)}, ${formatSize(reply.size)})`,
         sha256: reply.sha256,
         modelCount: reply.details?.length ?? 0,
       })
@@ -80,8 +81,8 @@ export default function UploadScan({ onPrediction }) {
         </button>
       </div>
       <p className="uploadhint">
-        Windows .exe / .dll, Android .apk, a PDF or text message, up to 100 MB. The file is
-        read, never run. Or set the features by hand below.
+        Windows .exe / .dll, Android .apk or a PDF, up to 100 MB. The file is read, never run.
+        Text messages go in the Spam tab. Or set the features by hand below.
       </p>
 
       {error ? <Alert kind="error">{error}</Alert> : null}
@@ -92,15 +93,11 @@ export default function UploadScan({ onPrediction }) {
             className="uploadverdict"
             style={{ color: isMalware ? 'var(--spam-red)' : 'var(--ham-green)' }}
           >
-            IT IS {result.verdict} &middot; {(result.probability * 100).toFixed(1)}%
+            IT IS {result.verdict} &middot; {percentLabel(result.probability)}
           </p>
           <p className="uploadmeta">
             {result.filename} &middot;{' '}
-            {isSpamResult
-              ? 'PDF or text'
-              : result.format === 'pe'
-                ? 'Windows PE'
-                : 'Android APK'}{' '}
+            {isSpamResult ? 'PDF or text' : formatLabel(result.format)}{' '}
             &middot; {formatSize(result.size)} &middot; sha256 {result.sha256.slice(0, 12)}...
           </p>
           {isSpamResult ? (

@@ -242,11 +242,48 @@ def inspect_pdf(data: bytes, filename: str) -> Attachment:
                       links=_unique(links), pages=pages)
 
 
+_OPEN_ACTIVE = re.compile(r"(?i)<(script|style)\b")
+_CLOSE_ACTIVE = {name: re.compile(r"(?i)</%s\s*>" % name) for name in ("script", "style")}
+
+
+def _drop_script_and_style(markup: str) -> str:
+    """Replace each <script>...</script> and <style>...</style> block with a space.
+
+    One pass that gives up on a tag name once a closing tag is missing: no later
+    opening of that name can have one either. A single regex rescanned the rest
+    of the page from every unclosed opening tag.
+    """
+    parts, kept_from, cursor, missing = [], 0, 0, set()
+    while True:
+        opening = _OPEN_ACTIVE.search(markup, cursor)
+        if opening is None:
+            break
+        name = opening.group(1).lower()
+        cursor = opening.end()
+        if name in missing:
+            continue
+        closing = _CLOSE_ACTIVE[name].search(markup, cursor)
+        if closing is None:
+            missing.add(name)
+            continue
+        parts.append(markup[kept_from:opening.start()])
+        parts.append(" ")
+        kept_from = cursor = closing.end()
+    parts.append(markup[kept_from:])
+    return "".join(parts)
+
+
+def _strip_tags(markup: str) -> str:
+    """Replace each <...> tag with a space. Nothing after the last > can be a tag."""
+    end = markup.rfind(">") + 1
+    return TAG_RE.sub(" ", markup[:end]) + markup[end:]
+
+
 def _html_to_text(markup: str) -> str:
     """Readable text from markup; block tags become line breaks."""
-    markup = re.sub(r"(?is)<(script|style)\b.*?</\1\s*>", " ", markup)
+    markup = _drop_script_and_style(markup)
     markup = re.sub(r"(?i)<br\s*/?>|</p>|</div>|</tr>|</li>", "\n", markup)
-    text = html.unescape(TAG_RE.sub(" ", markup))
+    text = html.unescape(_strip_tags(markup))
     lines = [" ".join(line.split()) for line in text.splitlines()]
     return "\n".join(line for line in lines if line)
 

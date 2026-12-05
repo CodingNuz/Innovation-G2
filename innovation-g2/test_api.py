@@ -4,6 +4,8 @@ import base64
 import hashlib
 import io
 import json
+import re
+import time
 import zipfile
 
 import httpx
@@ -717,6 +719,15 @@ def test_spam_upload_keeps_the_original_text_path():
     assert reply["verdict"] in ("SPAM", "HAM")
 
 
+def test_both_upload_routes_refuse_more_than_twenty_files():
+    """The spam route had no cap, so one request could carry any number of files."""
+    files = [("files", ("m%d.txt" % i, b"see you at lunch tomorrow")) for i in range(21)]
+    for route in ("/api/scan/upload", "/api/spam/upload"):
+        assert client.post(route, files=files).status_code == 413, route
+    ok = client.post("/api/spam/upload", files=files[:20])
+    assert ok.status_code == 200 and len(ok.json()["files"]) == 20
+
+
 def test_android_tokens_match_each_datasets_column_spelling():
     tokens = set()
     apk_features._add_method(tokens, "Ljava/lang/Runtime;", "exec")
@@ -1232,3 +1243,69 @@ def test_get_attachment_reports_the_detected_scan_format():
 
 def test_binary_attachments_are_no_longer_rejected():
     assert attachments.inspect(b"\x00\x01 binary", "x.bin").kind == "binary"
+
+# --- _html_to_text must stay linear on hostile markup and keep its output -------
+
+def old_html_to_text(markup):
+    """The function as it was before the fix; the reference for equality."""
+    import html as html_module
+    markup = re.sub(r"(?is)<(script|style)\b.*?</\1\s*>", " ", markup)
+    markup = re.sub(r"(?i)<br\s*/?>|</p>|</div>|</tr>|</li>", "\n", markup)
+    text = html_module.unescape(re.sub(r"<[^>]+>", " ", markup))
+    lines = [" ".join(line.split()) for line in text.splitlines()]
+    return "\n".join(line for line in lines if line)
+
+
+HOSTILE_MARKUP = {
+    "angle brackets": "<" * 100_000,
+    "brackets then tag": "<a>" + "<" * 100_000,
+    "open scripts": "<script " * 30_000,
+    "closed then open scripts": "<script></script>" + "<script >" * 30_000,
+    "open styles": "<style " * 30_000,
+}
+
+
+@pytest.mark.parametrize("name", sorted(HOSTILE_MARKUP))
+def test_html_to_text_is_fast_on_hostile_markup(name):
+    start = time.time()
+    attachments._html_to_text(HOSTILE_MARKUP[name])
+    assert time.time() - start < 1.0, name
+
+
+def test_html_to_text_output_is_unchanged_on_messy_markup():
+    import random
+    pieces = ["<script>", "</script>", "<style>", "</STYLE >", "<script", "</script", "<SCRIPT x>",
+              "<", ">", "<>", "<br>", "<br />", "<p>", "</p>", "text", "&amp;", "\n", " ", "\t",
+              '<a href="x">', "</a>", "</div>", "<b", "</style", "<style >", "</script >"]
+    rng = random.Random(5)
+    for _ in range(4000):
+        markup = "".join(rng.choice(pieces) for _ in range(rng.randint(0, 14)))
+        assert attachments._html_to_text(markup) == old_html_to_text(markup), repr(markup)
+
+
+# --- the text platforms (URL, script, shellcode) take a string, not a number ----
+
+TEXT_PLATFORMS = ("url_text", "script_javascript", "script_shellcode")
+
+
+@pytest.mark.parametrize("platform", TEXT_PLATFORMS)
+def test_text_platforms_score_the_text_they_are_given(platform):
+    reply = post("malware", {"platform": platform,
+                             "features": {"text": "http://login.example.com/verify?id=1"}})
+    assert reply.status_code == 200, reply.text
+    body = reply.json()
+    assert body["platform"] == platform and body["features_given"] == 1
+    assert body["verdict"] in ("MALWARE", "SUSPICIOUS", "BENIGN")
+
+
+@pytest.mark.parametrize("platform", TEXT_PLATFORMS)
+def test_text_platforms_refuse_a_number_instead_of_scoring_it_as_the_text_0(platform):
+    # A number used to be accepted and scored as the string "0".
+    assert post("malware", {"platform": platform, "features": {"text": 0}}).status_code == 422
+    assert post("malware", {"platform": platform, "features": {"text": ""}}).status_code == 400
+
+
+def test_number_platforms_still_take_numbers_and_numeric_strings_only():
+    assert post("malware", {"platform": "pe_windows", "features": {"e_cblp": 5}}).status_code == 200
+    assert post("malware", {"platform": "pe_windows", "features": {"e_cblp": "5"}}).status_code == 200
+    assert post("malware", {"platform": "pe_windows", "features": {"e_cblp": "abc"}}).status_code == 422

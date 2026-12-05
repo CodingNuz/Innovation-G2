@@ -153,7 +153,7 @@ function predictionFromToolCall(call, prompt, file) {
       model: 'malware',
       verdict: result.verdict ? String(result.verdict).toLowerCase() : result.verdict,
       probability: result.probability,
-      platform: result.platform || result.file_type,
+      platform: result.platform || result.format,
       inputType: 'File',
       inputSummary: result.filename || inputSummary,
     }
