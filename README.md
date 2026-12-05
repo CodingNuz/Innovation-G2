@@ -156,7 +156,7 @@ spam text is run and scored by the training script and is not saved:
 
 | model | task | score (5-fold CV) | score on unseen data |
 | --- | --- | --- | --- |
-| spam | message text to ham/spam | F1 0.979 | F1 0.912 (unseen source) |
+| spam | message text to ham/spam | F1 0.979 | F1 0.915 (unseen source) |
 | malware | file features to benign/malware, one model per platform | F1 0.689 to 1.000 (per-platform CV F1) | Windows files from a new source: F1 0.71 to 0.89; the platform is chosen by the caller |
 | regression | process counters to context switches | R2 0.979 | MAE 742 against 6390 for the mean answer |
 
