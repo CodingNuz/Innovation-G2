@@ -185,10 +185,10 @@ and in the `INFO.md` file inside each source folder.
 ## Notes
 
 - Both text models are trained on English SMS and email. Neither handles other
-  languages. SMS is the weakest part: on an unseen SMS source the F1 is 0.816
-  (`sms_master`) and 0.803 (`sms_smishing_kaggle`), against 0.956 to 0.984 for
-  the email sources. On ordinary SMS, where 9.5% of the messages are spam, the
-  precision is 0.572, so about half of the flagged messages are not spam.
+  languages. SMS is the weakest part: on an unseen SMS source the F1 is 0.815
+  (`sms_master`) and 0.829 (`sms_smishing_kaggle`), against 0.955 to 0.984 for
+  most email sources. On ordinary SMS, where 9.5% of the messages are spam, the
+  precision is 0.675, so about a third of the flagged messages are not spam.
 - Each malware model only understands its own platform's feature columns.
 - **Scanning a file.** `POST /api/scan/upload` (also the "Scan a file" box on the
   malware screen) takes one or more files in a `files` field: a Windows `.exe`/`.dll`,
